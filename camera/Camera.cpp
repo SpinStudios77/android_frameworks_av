@@ -77,11 +77,12 @@ sp<Camera> Camera::connect(int cameraId, int targetSdkVersion,
             forceSlowJpegMode, clientAttribution, devicePolicy);
 }
 
-sp<Camera> Camera::connect(int cameraId, int targetSdkVersion, int rotationOverride,
+sp<Camera> Camera::connect(int cameraId, int targetSdkVersion,
+        const CameraCompatibilityInfo& compatInfo,
         bool forceSlowJpegMode, const AttributionSourceState& clientAttribution,
         int32_t devicePolicy, binder::Status* outStatus)
 {
-    return CameraBaseT::connect(cameraId, targetSdkVersion, rotationOverride,
+    return CameraBaseT::connect(cameraId, targetSdkVersion, compatInfo,
             forceSlowJpegMode, clientAttribution, devicePolicy, outStatus);
 }
 
