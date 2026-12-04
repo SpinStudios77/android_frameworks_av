@@ -1537,6 +1537,21 @@ Status CameraService::makeClient(
         int deviceVersion = deviceVersionAndTransport.first;
         switch(deviceVersion) {
             case CAMERA_DEVICE_API_VERSION_1_0:
+                // A HALv1-only device (no HALv3 device shares the id) carries no static
+                // metadata, so only the Camera1 API can drive it, through the restored
+                // HALv1 CameraClient. Camera2 apps reach it via the framework's legacy shim.
+                if (effectiveApiLevel == API_1) {
+                    sp<ICameraClient> tmp = static_cast<ICameraClient*>(cameraCb.get());
+                    *client = new CameraClient(cameraService, tmp,
+                                               cameraService->mCameraServiceProxyWrapper,
+                                               cameraService->mAttributionAndPermissionUtils,
+                                               clientAttribution, callingPid, cameraId,
+                                               api1CameraId, facing, sensorOrientation,
+                                               servicePid, compatInfo, /*sharedMode*/false);
+                    ALOGI("%s: Camera %s: Camera1 API on a HALv1 device", __FUNCTION__,
+                            cameraId.c_str());
+                    return Status::ok();
+                }
                 ALOGE("Camera using old HAL version: %d", deviceVersion);
                 return STATUS_ERROR_FMT(ERROR_DEPRECATED_HAL,
                         "Camera device \"%s\" HAL version %d no longer supported",

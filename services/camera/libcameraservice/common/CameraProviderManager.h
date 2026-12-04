@@ -933,8 +933,12 @@ private:
     // No guarantees on the order of traversal
     ProviderInfo::DeviceInfo* findDeviceInfoLocked(const std::string& id) const;
 
-    // Same, for the HALv1 devices that findDeviceInfoLocked() filters out by version.
+    // Same, for HALv1 (device@1.0) devices. findDeviceInfoLocked() prefers HALv3/AIDL devices
+    // and only falls back to these when no other device shares the id.
     ProviderInfo::DeviceInfo* findDeviceInfo1Locked(const std::string& id) const;
+
+    // True when deviceInfo is a HIDL device@1.0 entry, which has no HALv3/AIDL session.
+    bool isHidlDevice1Locked(const ProviderInfo::DeviceInfo* deviceInfo) const;
 
     bool isCompositeJpegRDisabledLocked(const std::string &id) const;
     bool isCompositeHeicDisabledLocked(const std::string &id) const;

@@ -487,48 +487,132 @@ void HidlProviderInfo::serviceDied(uint64_t cookie,
     mManager->removeProvider(std::string(mProviderInstance));
 }
 
+/**
+ * Builds the device info of a HIDL device@1.0 (HALv1) camera without powering it on.
+ *
+ * device@1.0 getCameraInfo() and getResourceCost() need no open device, so cameraserver
+ * can enumerate HALv1-only cameras at boot without starting the sensor (the msm8974 HAL
+ * also depends on mm-qcamera-daemon being up). The device is only opened briefly to look
+ * for a flash unit when the provider implements setTorchMode(), since that is the only
+ * way the torch can be driven.
+ *
+ * @param name full HIDL device name, e.g. "device@1.0/legacy/0".
+ * @param tagId vendor tag id of the provider.
+ * @param id camera id parsed from the name.
+ * @param minorVersion device interface minor version.
+ * @return the new HidlDeviceInfo1, or nullptr when the device cannot be queried.
+ */
+std::unique_ptr<CameraProviderManager::ProviderInfo::DeviceInfo>
+    HidlProviderInfo::initializeDeviceInfo1(
+        const std::string &name, const metadata_vendor_id_t tagId,
+        const std::string &id, uint16_t minorVersion) {
+    Status status = Status::INTERNAL_ERROR;
+
+    auto cameraInterface = startDeviceInterface1(name);
+    if (cameraInterface == nullptr) return nullptr;
+
+    common::V1_0::CameraResourceCost resourceCost;
+    hardware::Return<void> ret = cameraInterface->getResourceCost([&status, &resourceCost](
+        Status s, common::V1_0::CameraResourceCost cost) {
+                status = s;
+                resourceCost = cost;
+            });
+    if (!ret.isOk() || status != Status::OK) {
+        ALOGE("%s: Unable to obtain resource costs for camera device %s: %s", __FUNCTION__,
+                name.c_str(), ret.isOk() ? statusToString(status) : ret.description().c_str());
+        return nullptr;
+    }
+    for (auto& conflictName : resourceCost.conflictingDevices) {
+        uint16_t major, minor;
+        std::string type, conflictId;
+        status_t res = parseDeviceName(conflictName, &major, &minor, &type, &conflictId);
+        if (res != OK) {
+            ALOGE("%s: Failed to parse conflicting device %s", __FUNCTION__, conflictName.c_str());
+            return nullptr;
+        }
+        conflictName = conflictId;
+    }
+
+    // device@1.0 getCameraInfo() needs no open device.
+    device::V1_0::CameraInfo halInfo;
+    status = Status::INTERNAL_ERROR;
+    ret = cameraInterface->getCameraInfo([&status, &halInfo](
+        Status s, device::V1_0::CameraInfo camInfo) {
+                status = s;
+                halInfo = camInfo;
+            });
+    if (!ret.isOk() || status != Status::OK) {
+        ALOGE("%s: Unable to obtain camera info for camera device %s: %s", __FUNCTION__,
+                name.c_str(), ret.isOk() ? statusToString(status) : ret.description().c_str());
+        return nullptr;
+    }
+    hardware::CameraInfo info;
+    switch (halInfo.facing) {
+        case device::V1_0::CameraFacing::BACK:
+            info.facing = hardware::CAMERA_FACING_BACK;
+            break;
+        case device::V1_0::CameraFacing::EXTERNAL:
+            // Map external to front for legacy API
+        case device::V1_0::CameraFacing::FRONT:
+            info.facing = hardware::CAMERA_FACING_FRONT;
+            break;
+        default:
+            ALOGW("%s: Device %s: Unknown camera facing: %d", __FUNCTION__, name.c_str(),
+                    static_cast<int>(halInfo.facing));
+            info.facing = hardware::CAMERA_FACING_BACK;
+    }
+    info.orientation = halInfo.orientation;
+
+    // The flash unit is only reachable as a torch through a provider that implements
+    // setTorchMode(). Detecting it means powering the device on to read its default
+    // parameters, so providers without torch support skip that.
+    bool hasFlashUnit = false;
+    if (mSetTorchModeSupported) {
+        hardware::Return<Status> openStatus = cameraInterface->open(nullptr);
+        if (openStatus.isOk() && openStatus == Status::OK) {
+            ret = cameraInterface->getParameters([&hasFlashUnit](
+                    const hardware::hidl_string& parms) {
+                CameraParameters params(String8(parms.c_str()));
+                const char *flashModes = params.get(CameraParameters::KEY_SUPPORTED_FLASH_MODES);
+                hasFlashUnit = flashModes != nullptr &&
+                        strstr(flashModes, CameraParameters::FLASH_MODE_TORCH) != nullptr;
+            });
+            if (!ret.isOk()) {
+                ALOGE("%s: Transaction error reading parameters of camera device %s: %s",
+                        __FUNCTION__, name.c_str(), ret.description().c_str());
+            }
+            ret = cameraInterface->close();
+            if (!ret.isOk()) {
+                ALOGE("%s: Transaction error closing camera device %s: %s", __FUNCTION__,
+                        name.c_str(), ret.description().c_str());
+            }
+        } else {
+            ALOGE("%s: Unable to open camera device %s to look for a flash unit: %s",
+                    __FUNCTION__, name.c_str(), openStatus.isOk() ?
+                    statusToString(openStatus) : openStatus.description().c_str());
+        }
+    }
+
+    return std::unique_ptr<DeviceInfo>(
+        new HidlDeviceInfo1(name, tagId, id, minorVersion,
+                HalToFrameworkResourceCost(resourceCost), this, mProviderPublicCameraIds,
+                cameraInterface, info, hasFlashUnit));
+}
+
 std::unique_ptr<CameraProviderManager::ProviderInfo::DeviceInfo>
     HidlProviderInfo::initializeDeviceInfo(
         const std::string &name, const metadata_vendor_id_t tagId,
         const std::string &id, uint16_t minorVersion) {
     Status status;
 
-    // device@1.0 names (providers implementing openLegacy()) get their own device info type.
+    // device@1.0 names (HALv1-only modules under the legacy 2.4 provider, or providers
+    // implementing openLegacy()) get their own device info type.
     {
         uint16_t nameMajor, nameMinor;
         std::string nameType, nameId;
         if (parseDeviceName(name, &nameMajor, &nameMinor, &nameType, &nameId) == OK
                 && nameMajor == 1) {
-            auto cameraInterface1 = startDeviceInterface1(name);
-            if (cameraInterface1 == nullptr) return nullptr;
-
-            common::V1_0::CameraResourceCost resourceCost1;
-            cameraInterface1->getResourceCost([&status, &resourceCost1](
-                Status s, common::V1_0::CameraResourceCost cost) {
-                        status = s;
-                        resourceCost1 = cost;
-                    });
-            if (status != Status::OK) {
-                ALOGE("%s: Unable to obtain resource costs for camera device %s: %s",
-                        __FUNCTION__, name.c_str(), statusToString(status));
-                return nullptr;
-            }
-            for (auto& conflictName : resourceCost1.conflictingDevices) {
-                uint16_t major, minor;
-                std::string type, cId;
-                status_t res = parseDeviceName(conflictName, &major, &minor, &type, &cId);
-                if (res != OK) {
-                    ALOGE("%s: Failed to parse conflicting device %s", __FUNCTION__,
-                            conflictName.c_str());
-                    return nullptr;
-                }
-                conflictName = cId;
-            }
-
-            return std::unique_ptr<DeviceInfo>(
-                new HidlDeviceInfo1(name, tagId, id, minorVersion,
-                        HalToFrameworkResourceCost(resourceCost1), this,
-                        mProviderPublicCameraIds, cameraInterface1));
+            return initializeDeviceInfo1(name, tagId, id, minorVersion);
         }
     }
 
@@ -957,91 +1041,19 @@ HidlProviderInfo::HidlDeviceInfo1::HidlDeviceInfo1(
         const CameraResourceCost& resourceCost,
         sp<CameraProviderManager::ProviderInfo> parentProvider,
         const std::vector<std::string>& publicCameraIds,
-        sp<InterfaceT> interface) :
+        sp<InterfaceT> interface,
+        const hardware::CameraInfo& info,
+        bool hasFlashUnit) :
         DeviceInfo(name, tagId, id, hardware::hidl_version{1, minorVersion},
                    publicCameraIds, resourceCost, parentProvider) {
-    // Get default parameters and initialize flash unit availability
-    // Requires powering on the camera device
-    hardware::Return<Status> status = interface->open(nullptr);
-    if (!status.isOk()) {
-        ALOGE("%s: Transaction error opening camera device %s: %s", __FUNCTION__,
-                id.c_str(), status.description().c_str());
-        return;
-    }
-    if (status != Status::OK) {
-        ALOGE("%s: Unable to open camera device %s: %s", __FUNCTION__,
-                id.c_str(), statusToString(status));
-        return;
-    }
-
-    hardware::Return<void> ret;
-    ret = interface->getParameters([this](const hardware::hidl_string& parms) {
-                mDefaultParameters.unflatten(String8(parms.c_str()));
-            });
-    if (!ret.isOk()) {
-        ALOGE("%s: Transaction error reading camera device %s parameters: %s", __FUNCTION__,
-                id.c_str(), ret.description().c_str());
-        return;
-    }
-
-    const char *flashMode =
-            mDefaultParameters.get(CameraParameters::KEY_SUPPORTED_FLASH_MODES);
-    if (flashMode && strstr(flashMode, CameraParameters::FLASH_MODE_TORCH)) {
-        mHasFlashUnit = true;
-    }
-
-    status_t res = cacheCameraInfo(interface);
-    if (res != OK) {
-        ALOGE("%s: Could not cache CameraInfo for device %s", __FUNCTION__, id.c_str());
-        return;
-    }
-
-    ret = interface->close();
-    if (!ret.isOk()) {
-        ALOGE("%s: Transaction error closing camera device %s: %s", __FUNCTION__,
-                id.c_str(), ret.description().c_str());
-    }
-
+    // Camera info and flash availability were read by initializeDeviceInfo1() without
+    // keeping the device powered on.
+    mInfo = info;
+    mHasFlashUnit = hasFlashUnit;
     if (!kEnableLazyHal) {
         // Save HAL reference indefinitely
         mSavedInterface = interface;
     }
-}
-
-status_t HidlProviderInfo::HidlDeviceInfo1::cacheCameraInfo(sp<InterfaceT> interface) {
-    Status status;
-    device::V1_0::CameraInfo cInfo;
-    hardware::Return<void> ret;
-    ret = interface->getCameraInfo([&status, &cInfo](Status s, device::V1_0::CameraInfo camInfo) {
-                status = s;
-                cInfo = camInfo;
-            });
-    if (!ret.isOk()) {
-        ALOGE("%s: Transaction error reading camera info from device %s: %s",
-                __FUNCTION__, mId.c_str(), ret.description().c_str());
-        return DEAD_OBJECT;
-    }
-    if (status != Status::OK) {
-        return mapToStatusT(status);
-    }
-
-    switch (cInfo.facing) {
-        case device::V1_0::CameraFacing::BACK:
-            mInfo.facing = hardware::CAMERA_FACING_BACK;
-            break;
-        case device::V1_0::CameraFacing::EXTERNAL:
-            // Map external to front for legacy API
-        case device::V1_0::CameraFacing::FRONT:
-            mInfo.facing = hardware::CAMERA_FACING_FRONT;
-            break;
-        default:
-            ALOGW("%s: Device %s: Unknown camera facing: %d", __FUNCTION__, mId.c_str(),
-                    cInfo.facing);
-            mInfo.facing = hardware::CAMERA_FACING_BACK;
-    }
-    mInfo.orientation = cInfo.orientation;
-
-    return OK;
 }
 
 status_t HidlProviderInfo::HidlDeviceInfo1::getCameraInfo(

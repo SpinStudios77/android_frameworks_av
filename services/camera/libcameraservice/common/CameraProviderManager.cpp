@@ -799,6 +799,11 @@ status_t CameraProviderManager::openAidlSession(const std::string &id,
 
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+    if (isHidlDevice1Locked(deviceInfo)) {
+        ALOGE("%s: Camera device %s is a HALv1 device without a session interface",
+                __FUNCTION__, id.c_str());
+        return INVALID_OPERATION;
+    }
 
     auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
@@ -841,6 +846,11 @@ status_t CameraProviderManager::openAidlInjectionSession(const std::string &id,
 
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+    if (isHidlDevice1Locked(deviceInfo)) {
+        ALOGE("%s: Camera device %s is a HALv1 device without a session interface",
+                __FUNCTION__, id.c_str());
+        return INVALID_OPERATION;
+    }
 
     auto *aidlDeviceInfo3 = static_cast<AidlProviderInfo::AidlDeviceInfo3*>(deviceInfo);
     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
@@ -880,6 +890,11 @@ status_t CameraProviderManager::openHidlSession(const std::string &id,
 
     auto deviceInfo = findDeviceInfoLocked(id);
     if (deviceInfo == nullptr) return NAME_NOT_FOUND;
+    if (isHidlDevice1Locked(deviceInfo)) {
+        ALOGE("%s: Camera device %s is a HALv1 device without a session interface",
+                __FUNCTION__, id.c_str());
+        return INVALID_OPERATION;
+    }
 
     auto *hidlDeviceInfo3 = static_cast<HidlProviderInfo::HidlDeviceInfo3*>(deviceInfo);
     sp<ProviderInfo> parentProvider = deviceInfo->mParentProvider.promote();
@@ -1125,7 +1140,29 @@ CameraProviderManager::ProviderInfo::DeviceInfo* CameraProviderManager::findDevi
             }
         }
     }
-    return nullptr;
+    // HALv1-only cameras (a legacy 2.4 provider over a HALv1 module) have no HALv3 or AIDL
+    // device sharing the id: fall back to the device@1.0 entry so cost, kind, camera info and
+    // torch queries still resolve. Session openers refuse it (see isHidlDevice1Locked()).
+    return findDeviceInfo1Locked(id);
+}
+
+/**
+ * Tells whether a device info found by findDeviceInfoLocked() is a HIDL device@1.0
+ * (HALv1) camera, which has no HALv3/AIDL session interface.
+ *
+ * @param deviceInfo device info to check, may be nullptr.
+ * @return true for a device@1.0 entry of a HIDL provider, false otherwise.
+ */
+bool CameraProviderManager::isHidlDevice1Locked(
+        const ProviderInfo::DeviceInfo* deviceInfo) const {
+    if (deviceInfo == nullptr || deviceInfo->mVersion.get_major() != 1) return false;
+    for (auto& provider : mProviders) {
+        if (provider->getIPCTransport() != IPCTransport::HIDL) continue;
+        for (auto& providerDevice : provider->mDevices) {
+            if (providerDevice.get() == deviceInfo) return true;
+        }
+    }
+    return false;
 }
 
 CameraProviderManager::ProviderInfo::DeviceInfo* CameraProviderManager::findDeviceInfo1Locked(

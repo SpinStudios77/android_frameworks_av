@@ -123,12 +123,16 @@ struct HidlProviderInfo : public CameraProviderManager::ProviderInfo,
 
         sp<IBase> mSavedInterface = nullptr;
 
+        // info and hasFlashUnit come from initializeDeviceInfo1(), read without keeping the
+        // device powered on.
         HidlDeviceInfo1(const std::string& , const metadata_vendor_id_t ,
                 const std::string &, uint16_t ,
                 const CameraResourceCost& ,
                 sp<ProviderInfo> ,
                 const std::vector<std::string>& ,
-                sp<InterfaceT>);
+                sp<InterfaceT>,
+                const hardware::CameraInfo& info,
+                bool hasFlashUnit);
 
         ~HidlDeviceInfo1() {}
 
@@ -143,10 +147,6 @@ struct HidlProviderInfo : public CameraProviderManager::ProviderInfo,
         virtual status_t filterSmallJpegSizes() override { return INVALID_OPERATION; }
 
         sp<InterfaceT> startDeviceInterface();
-
-      private:
-        CameraParameters2 mDefaultParameters;
-        status_t cacheCameraInfo(sp<InterfaceT> interface);
     };
 
  private:
@@ -154,6 +154,10 @@ struct HidlProviderInfo : public CameraProviderManager::ProviderInfo,
     virtual std::unique_ptr<DeviceInfo> initializeDeviceInfo(const std::string &,
             const metadata_vendor_id_t , const std::string &,
             uint16_t ) override;
+    // device@1.0 (HALv1) variant of initializeDeviceInfo; see the definition.
+    std::unique_ptr<DeviceInfo> initializeDeviceInfo1(const std::string &,
+            const metadata_vendor_id_t , const std::string &,
+            uint16_t );
     virtual status_t reCacheConcurrentStreamingCameraIdsLocked() override;
 
     //Expects to have mLock locked
