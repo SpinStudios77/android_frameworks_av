@@ -467,6 +467,11 @@ MediaCodecSource::MediaCodecSource(
       mSetEncoderFormat(false),
       mEncoderFormat(0),
       mEncoderDataSpace(0),
+      mPackNv12Input(false),
+      mSrcWidth(0),
+      mSrcHeight(0),
+      mSrcStride(0),
+      mSrcSliceHeight(0),
       mPersistentSurface(persistentSurface),
       mInputBufferTimeOffsetUs(0),
       mFirstSampleSystemTimeUs(-1LL),
@@ -513,6 +518,27 @@ status_t MediaCodecSource::initEncoder() {
     AString outputMIME;
     CHECK(mOutputFormat->findString("mime", &outputMIME));
     mIsVideo = outputMIME.startsWithIgnoreCase("video/");
+
+    // A raw NV12 source (camera YUV) may declare a padded layout, e.g. a Qualcomm HAL1 video
+    // stream with the chroma plane at row 1088 for 1080p. Encoders handle a packed layout
+    // reliably (the venus OMX encoder echoes any slice-height but reads packed frames), so
+    // configure the encoder for packed input and pack each frame in feedEncoderInputBuffers().
+    int32_t srcColorFormat = 0;
+    if (mIsVideo && !(mFlags & FLAG_USE_SURFACE_INPUT)
+            && mOutputFormat->findInt32("color-format", &srcColorFormat)
+            && srcColorFormat == COLOR_FormatYUV420SemiPlanar
+            && mOutputFormat->findInt32("width", &mSrcWidth)
+            && mOutputFormat->findInt32("height", &mSrcHeight)
+            && mOutputFormat->findInt32("stride", &mSrcStride)
+            && mOutputFormat->findInt32("slice-height", &mSrcSliceHeight)
+            && mSrcStride >= mSrcWidth && mSrcSliceHeight >= mSrcHeight
+            && (mSrcStride != mSrcWidth || mSrcSliceHeight != mSrcHeight)) {
+        mPackNv12Input = true;
+        mOutputFormat->setInt32("stride", mSrcWidth);
+        mOutputFormat->setInt32("slice-height", mSrcHeight);
+        ALOGI("packing NV12 %dx%d input (stride %d, slice height %d) for the encoder",
+                mSrcWidth, mSrcHeight, mSrcStride, mSrcSliceHeight);
+    }
 
     AString name;
     status_t err = NO_INIT;
@@ -702,6 +728,34 @@ void MediaCodecSource::resume(int64_t resumeStartTimeUs) {
     }
 }
 
+/**
+ * Copies one NV12 frame from the source's padded layout (mSrcStride x mSrcSliceHeight) into a
+ * tightly packed one (width x height, chroma plane right after the luma rows).
+ * @param src source frame.
+ * @param srcSize bytes in the source frame.
+ * @param dst encoder input buffer.
+ * @param dstCapacity size of the encoder input buffer.
+ * @return bytes written, or 0 if the frame or the buffer is too small (the caller then falls
+ *         back to a plain copy).
+ */
+size_t MediaCodecSource::packNv12(
+        const uint8_t *src, size_t srcSize, uint8_t *dst, size_t dstCapacity) {
+    const size_t w = mSrcWidth, h = mSrcHeight, uvRows = (h + 1) / 2;
+    const size_t srcStride = mSrcStride;
+    const size_t srcUv = srcStride * (size_t)mSrcSliceHeight;
+    const size_t dstSize = w * (h + uvRows);
+    if (srcSize < srcUv + srcStride * (uvRows - 1) + w || dstCapacity < dstSize) {
+        return 0;
+    }
+    for (size_t y = 0; y < h; y++) {
+        memcpy(dst + y * w, src + y * srcStride, w);
+    }
+    for (size_t y = 0; y < uvRows; y++) {
+        memcpy(dst + (h + y) * w, src + srcUv + y * srcStride, w);
+    }
+    return dstSize;
+}
+
 status_t MediaCodecSource::feedEncoderInputBuffers() {
     MediaBufferBase* mbuf = NULL;
     while (!mAvailEncoderInputIndices.empty() && mPuller->readBuffer(&mbuf)) {
@@ -759,7 +813,16 @@ status_t MediaCodecSource::feedEncoderInputBuffers() {
 
             size = mbuf->size();
 
-            memcpy(inbuf->data(), mbuf->data(), size);
+            size_t packedSize = 0;
+            if (mPackNv12Input) {
+                packedSize = packNv12(static_cast<const uint8_t *>(mbuf->data()), size,
+                        inbuf->data(), inbuf->capacity());
+            }
+            if (packedSize > 0) {
+                size = packedSize;
+            } else {
+                memcpy(inbuf->data(), mbuf->data(), size);
+            }
 
             if (mIsVideo) {
                 int32_t ds = 0;

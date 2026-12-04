@@ -137,6 +137,11 @@ private:
     bool mSetEncoderFormat;
     int32_t mEncoderFormat;
     int32_t mEncoderDataSpace;
+
+    // Raw NV12 source with a padded layout, packed for the encoder (see packNv12)
+    bool mPackNv12Input;
+    int32_t mSrcWidth, mSrcHeight, mSrcStride, mSrcSliceHeight;
+    size_t packNv12(const uint8_t *src, size_t srcSize, uint8_t *dst, size_t dstCapacity);
     sp<AMessage> mEncoderActivityNotify;
     sp<MediaSurfaceType> mSurface;
     sp<PersistentSurface> mPersistentSurface;

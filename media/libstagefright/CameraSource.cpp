@@ -736,13 +736,25 @@ status_t CameraSource::initWithCameraAccess(
 
     // XXX: query camera for the stride and slice height
     // when the capability becomes available.
+    int32_t stride = mVideoSize.width;
+    int32_t sliceHeight = mVideoSize.height;
+    // Raw YUV frames from a Qualcomm HAL1 video stream use the venus NV12 layout
+    // (msm_media_info.h: stride aligned to 128, scanlines to 32). Declared as tightly
+    // packed, the encoder read the chroma plane early and the top rows came out green
+    // (16 rows at 1080p).
+    if (forceYuv && property_get_bool("ro.camera.record_yuv_venus_layout", false)) {
+        stride = (stride + 127) & ~127;
+        sliceHeight = (sliceHeight + 31) & ~31;
+        ALOGI("%s: raw video frames %dx%d use the venus layout: stride %d, slice height %d",
+                __FUNCTION__, mVideoSize.width, mVideoSize.height, stride, sliceHeight);
+    }
     mMeta = new MetaData;
     mMeta->setCString(kKeyMIMEType,  MEDIA_MIMETYPE_VIDEO_RAW);
     mMeta->setInt32(kKeyColorFormat, mColorFormat);
     mMeta->setInt32(kKeyWidth,       mVideoSize.width);
     mMeta->setInt32(kKeyHeight,      mVideoSize.height);
-    mMeta->setInt32(kKeyStride,      mVideoSize.width);
-    mMeta->setInt32(kKeySliceHeight, mVideoSize.height);
+    mMeta->setInt32(kKeyStride,      stride);
+    mMeta->setInt32(kKeySliceHeight, sliceHeight);
     mMeta->setInt32(kKeyFrameRate,   mVideoFrameRate);
     return OK;
 }
