@@ -492,9 +492,9 @@ void HidlProviderInfo::serviceDied(uint64_t cookie,
  *
  * device@1.0 getCameraInfo() and getResourceCost() need no open device, so cameraserver
  * can enumerate HALv1-only cameras at boot without starting the sensor (the msm8974 HAL
- * also depends on mm-qcamera-daemon being up). The device is only opened briefly to look
- * for a flash unit when the provider implements setTorchMode(), since that is the only
- * way the torch can be driven.
+ * also depends on mm-qcamera-daemon being up). When the provider implements setTorchMode(),
+ * the only way a HALv1 torch can be driven, a flash unit is detected by switching the
+ * device's torch off, which needs no open device either.
  *
  * @param name full HIDL device name, e.g. "device@1.0/legacy/0".
  * @param tagId vendor tag id of the provider.
@@ -563,34 +563,18 @@ std::unique_ptr<CameraProviderManager::ProviderInfo::DeviceInfo>
     }
     info.orientation = halInfo.orientation;
 
-    // The flash unit is only reachable as a torch through a provider that implements
-    // setTorchMode(). Detecting it means powering the device on to read its default
-    // parameters, so providers without torch support skip that.
+    // A HALv1 device has no static metadata saying whether it has a flash unit, and reading
+    // its parameters means powering the sensor on (racing mm-qcamera-daemon at boot). The
+    // torch is only reachable through a provider that implements setTorchMode(), so ask the
+    // device to switch its torch off: that succeeds exactly for a camera whose torch the
+    // module drives, and the torch is off at enumeration anyway.
     bool hasFlashUnit = false;
     if (mSetTorchModeSupported) {
-        hardware::Return<Status> openStatus = cameraInterface->open(nullptr);
-        if (openStatus.isOk() && openStatus == Status::OK) {
-            ret = cameraInterface->getParameters([&hasFlashUnit](
-                    const hardware::hidl_string& parms) {
-                CameraParameters params(String8(parms.c_str()));
-                const char *flashModes = params.get(CameraParameters::KEY_SUPPORTED_FLASH_MODES);
-                hasFlashUnit = flashModes != nullptr &&
-                        strstr(flashModes, CameraParameters::FLASH_MODE_TORCH) != nullptr;
-            });
-            if (!ret.isOk()) {
-                ALOGE("%s: Transaction error reading parameters of camera device %s: %s",
-                        __FUNCTION__, name.c_str(), ret.description().c_str());
-            }
-            ret = cameraInterface->close();
-            if (!ret.isOk()) {
-                ALOGE("%s: Transaction error closing camera device %s: %s", __FUNCTION__,
-                        name.c_str(), ret.description().c_str());
-            }
-        } else {
-            ALOGE("%s: Unable to open camera device %s to look for a flash unit: %s",
-                    __FUNCTION__, name.c_str(), openStatus.isOk() ?
-                    statusToString(openStatus) : openStatus.description().c_str());
-        }
+        hardware::Return<Status> torchStatus =
+                cameraInterface->setTorchMode(hardware::camera::common::V1_0::TorchMode::OFF);
+        hasFlashUnit = torchStatus.isOk() && torchStatus == Status::OK;
+        ALOGI("%s: Camera device %s %s a torch", __FUNCTION__, name.c_str(),
+                hasFlashUnit ? "has" : "has no");
     }
 
     return std::unique_ptr<DeviceInfo>(
