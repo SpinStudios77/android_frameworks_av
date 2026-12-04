@@ -208,6 +208,11 @@ public:
             /*out*/
             std::string* parameters);
 
+    virtual binder::Status    supportsCameraApi(
+            const std::string& cameraId, int32_t apiVersion,
+            /*out*/
+            bool *isSupported);
+
     virtual binder::Status    setTorchMode(const std::string& cameraId, bool enabled,
             const sp<IBinder>& clientBinder, const AttributionSourceState& clientAttribution,
             int32_t devicePolicy);

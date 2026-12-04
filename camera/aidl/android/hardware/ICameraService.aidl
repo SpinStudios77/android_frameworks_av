@@ -241,6 +241,19 @@ interface ICameraService
      */
     @utf8InCpp String getLegacyParameters(int cameraId);
 
+    /**
+     * apiVersion constants for supportsCameraApi
+     */
+    const int API_VERSION_1 = 1;
+    const int API_VERSION_2 = 2;
+
+    /**
+     * Determines if a particular API version is supported directly for a cameraId.
+     * HALv1-only cameras report false for API_VERSION_2: the framework's camera2
+     * legacy shim (ro.camera.legacy_camera2_shim) drives them through Camera1.
+     */
+    boolean supportsCameraApi(@utf8InCpp String cameraId, int apiVersion);
+
     // Determines if a cameraId is a hidden physical camera of a logical multi-camera.
     boolean isHiddenPhysicalCamera(@utf8InCpp String cameraId);
     // Inject the external camera to replace the internal camera session.

@@ -3747,6 +3747,61 @@ Status CameraService::getLegacyParameters(int cameraId, /*out*/std::string* para
     return ret;
 }
 
+/**
+ * Brief: tell whether a camera can be driven directly through a camera API version.
+ *        HIDL devices older than HALv3.2 (HALv1-only cameras in particular) only serve
+ *        Camera1 directly; camera2 reaches them through the framework's legacy shim.
+ * Params: cameraId - camera to query; apiVersion - API_VERSION_1 or API_VERSION_2;
+ *         isSupported - out, true when that API is served directly.
+ * Returns: Status::ok(), or ERROR_ILLEGAL_ARGUMENT for an unknown camera or API version.
+ */
+Status CameraService::supportsCameraApi(const std::string& cameraId, int32_t apiVersion,
+        /*out*/ bool *isSupported) {
+    ATRACE_CALL();
+    ALOGV("%s: for camera ID = %s", __FUNCTION__, cameraId.c_str());
+
+    if (isSupported == nullptr) {
+        ALOGE("%s: isSupported must not be null", __FUNCTION__);
+        return STATUS_ERROR(ERROR_ILLEGAL_ARGUMENT, "isSupported must not be null");
+    }
+
+    switch (apiVersion) {
+        case API_VERSION_1:
+        case API_VERSION_2:
+            break;
+        default: {
+            std::string msg = fmt::sprintf("Unknown API version %d", apiVersion);
+            ALOGE("%s: %s", __FUNCTION__, msg.c_str());
+            return STATUS_ERROR(ERROR_ILLEGAL_ARGUMENT, msg.c_str());
+        }
+    }
+
+    int portraitRotation;
+    auto deviceVersionAndTransport =
+            getDeviceVersion(cameraId, CameraCompatibilityInfo(), /*out*/&portraitRotation);
+    if (deviceVersionAndTransport.first == -1) {
+        std::string msg = fmt::sprintf("Unknown camera ID %s", cameraId.c_str());
+        ALOGE("%s: %s", __FUNCTION__, msg.c_str());
+        return STATUS_ERROR(ERROR_ILLEGAL_ARGUMENT, msg.c_str());
+    }
+
+    *isSupported = true;
+    if (deviceVersionAndTransport.second == IPCTransport::HIDL && apiVersion == API_VERSION_2) {
+        switch (deviceVersionAndTransport.first) {
+            case CAMERA_DEVICE_API_VERSION_1_0:
+            case CAMERA_DEVICE_API_VERSION_3_0:
+            case CAMERA_DEVICE_API_VERSION_3_1:
+                ALOGV("%s: Camera id %s uses HAL version %x <3.2, no direct api2 support",
+                        __FUNCTION__, cameraId.c_str(), deviceVersionAndTransport.first);
+                *isSupported = false;
+                break;
+            default:
+                break;
+        }
+    }
+    return Status::ok();
+}
+
 Status CameraService::isHiddenPhysicalCamera(const std::string& cameraId,
         /*out*/ bool *isSupported) {
     ATRACE_CALL();
