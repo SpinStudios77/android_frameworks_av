@@ -3886,6 +3886,18 @@ status_t ACodec::getColorAspectsAndDataSpaceForVideoDecoder(
 }
 
 // initial video encoder setup for bytebuffer mode
+/*
+ * Completes the color aspects of a video to encode that nobody has specified. The common defaults
+ * take anything from 4K up for BT.2020. That may be right for videos to play, but what gets encoded
+ * comes from a camera or the screen and is BT.709 at any size: marked as BT.2020, players show it
+ * in wrong colors. So this asks for the defaults of a smaller video.
+ */
+static void setDefaultEncoderColorAspectsIfNeeded(
+        ColorAspects &aspects, int32_t width, int32_t height) {
+    ColorUtils::setDefaultCodecColorAspectsIfNeeded(
+            aspects, std::min(width, 1920), std::min(height, 1080));
+}
+
 status_t ACodec::setColorAspectsForVideoEncoder(
         const sp<AMessage> &configFormat, sp<AMessage> &outputFormat, sp<AMessage> &inputFormat) {
     // copy config to output format as this is not exposed via getFormat
@@ -3904,7 +3916,7 @@ status_t ACodec::setColorAspectsForVideoEncoder(
         int32_t width, height;
         if (configFormat->findInt32("width", &width)
                 && configFormat->findInt32("height", &height)) {
-            setDefaultCodecColorAspectsIfNeeded(params.sAspects, width, height);
+            setDefaultEncoderColorAspectsIfNeeded(params.sAspects, width, height);
             status_t err = getDataSpace(
                     params, &dataSpace, mDescribeColorAspectsIndex /* tryCodec */);
             if (err != OK) {
@@ -3961,7 +3973,7 @@ status_t ACodec::setInitialColorAspectsForVideoEncoderSurfaceAndGetDataSpace(
     getColorAspectsFromFormat(mConfigFormat, aspects);
     int32_t width, height;
     if (mInputFormat->findInt32("width", &width) && mInputFormat->findInt32("height", &height)) {
-        setDefaultCodecColorAspectsIfNeeded(aspects, width, height);
+        setDefaultEncoderColorAspectsIfNeeded(aspects, width, height);
     }
     setColorAspectsIntoFormat(aspects, mInputFormat);
     setColorAspectsIntoFormat(aspects, mOutputFormat);
