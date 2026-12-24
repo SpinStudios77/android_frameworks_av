@@ -1070,20 +1070,13 @@ void GraphicBufferSource::onBuffersReleased() {
         ALOGV("onBuffersReleased: 0x%016" PRIx64, slotMask);
     }
 
-    AString unpopulated;
+    // The mask includes the slots that have no buffer at all. A producer that attaches
+    // and detaches its own buffers causes this call for every frame, so don't log them.
     for (int i = 0; i < BufferQueue::NUM_BUFFER_SLOTS; i++) {
         if ((slotMask & 0x01) != 0) {
-            if (!discardBufferInSlot_l(i)) {
-                if (!unpopulated.empty()) {
-                    unpopulated.append(", ");
-                }
-                unpopulated.append(i);
-            }
+            discardBufferInSlot_l(i);
         }
         slotMask >>= 1;
-    }
-    if (!unpopulated.empty()) {
-        ALOGW("released unpopulated slots: [%s]", unpopulated.c_str());
     }
 }
 
