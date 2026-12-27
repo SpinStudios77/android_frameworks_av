@@ -519,11 +519,11 @@ c2_status_t C2SoftDav1dDec::onFlush_sm() {
 
 static int GetCPUCoreCount() {
     int cpuCoreCount = 1;
-#if defined(_SC_NPROCESSORS_ONLN)
-    cpuCoreCount = sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(_SC_NPROCESSORS_CONF)
+    cpuCoreCount = sysconf(_SC_NPROCESSORS_CONF);
 #else
-    // _SC_NPROC_ONLN must be defined...
-    cpuCoreCount = sysconf(_SC_NPROC_ONLN);
+    // _SC_NPROC_CONF must be defined...
+    cpuCoreCount = sysconf(_SC_NPROC_CONF);
 #endif
     CHECK(cpuCoreCount >= 1);
     ALOGV("Number of CPU cores: %d", cpuCoreCount);
@@ -549,7 +549,9 @@ bool C2SoftDav1dDec::initDecoder() {
     dav1d_default_settings(&lib_settings);
     lib_settings.all_layers = 0;
     int cpu_count = GetCPUCoreCount();
-    lib_settings.n_threads = std::max(cpu_count / 2, 1);  // use up to half the cores by default.
+    // Half the cores by default, because the other half are usually small ones. Phones with up to
+    // four cores have equal ones and need them all.
+    lib_settings.n_threads = cpu_count > 4 ? cpu_count / 2 : cpu_count;
 
     int32_t numThreads =
             android::base::GetIntProperty(NUM_THREADS_DAV1D_PROPERTY, NUM_THREADS_DAV1D_DEFAULT);

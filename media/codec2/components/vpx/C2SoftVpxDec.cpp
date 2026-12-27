@@ -16,6 +16,7 @@
 
 //#define LOG_NDEBUG 0
 #define LOG_TAG "C2SoftVpxDec"
+#include <cutils/properties.h>
 #include <log/log.h>
 
 #include <algorithm>
@@ -432,11 +433,11 @@ c2_status_t C2SoftVpxDec::onFlush_sm() {
 
 static int GetCPUCoreCount() {
     int cpuCoreCount = 1;
-#if defined(_SC_NPROCESSORS_ONLN)
-    cpuCoreCount = sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(_SC_NPROCESSORS_CONF)
+    cpuCoreCount = sysconf(_SC_NPROCESSORS_CONF);
 #else
-    // _SC_NPROC_ONLN must be defined...
-    cpuCoreCount = sysconf(_SC_NPROC_ONLN);
+    // _SC_NPROC_CONF must be defined...
+    cpuCoreCount = sysconf(_SC_NPROC_CONF);
 #endif
     CHECK(cpuCoreCount >= 1);
     ALOGV("Number of CPU cores: %d", cpuCoreCount);
@@ -487,6 +488,17 @@ status_t C2SoftVpxDec::initDecoder() {
     }
 
     if (mMode == MODE_VP9) {
+        // Without these two, the library only shares the work between the tile columns of a
+        // picture. Many videos have one column, which leaves all the work to a single core.
+        // debug.vp9.rowmt=0 switches it off for comparisons.
+        if (mCoreCount > 1 && property_get_bool("debug.vp9.rowmt", true)) {
+            if ((vpx_err = vpx_codec_control(mCodecCtx, VP9D_SET_ROW_MT, 1))) {
+                ALOGW("on2 decoder can't share rows between threads. (%d)", vpx_err);
+            }
+            if ((vpx_err = vpx_codec_control(mCodecCtx, VP9D_SET_LOOP_FILTER_OPT, 1))) {
+                ALOGW("on2 decoder can't filter while decoding. (%d)", vpx_err);
+            }
+        }
         using namespace std::string_literals;
         for (int i = 0; i < mCoreCount; ++i) {
             sp<ConverterThread> thread(new ConverterThread(mQueue));

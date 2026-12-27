@@ -295,11 +295,11 @@ private:
 
 static size_t getCpuCoreCount() {
     long cpuCoreCount = 1;
-#if defined(_SC_NPROCESSORS_ONLN)
-    cpuCoreCount = sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(_SC_NPROCESSORS_CONF)
+    cpuCoreCount = sysconf(_SC_NPROCESSORS_CONF);
 #else
-    // _SC_NPROC_ONLN must be defined...
-    cpuCoreCount = sysconf(_SC_NPROC_ONLN);
+    // _SC_NPROC_CONF must be defined...
+    cpuCoreCount = sysconf(_SC_NPROC_CONF);
 #endif
     CHECK(cpuCoreCount >= 1);
     ALOGV("Number of CPU cores: %ld", cpuCoreCount);

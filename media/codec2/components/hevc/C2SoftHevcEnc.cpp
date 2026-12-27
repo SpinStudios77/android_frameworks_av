@@ -564,11 +564,11 @@ class C2SoftHevcEnc::IntfImpl : public SimpleInterface<void>::BaseParams {
 static size_t GetCPUCoreCount() {
     long cpuCoreCount = 0;
 
-#if defined(_SC_NPROCESSORS_ONLN)
-    cpuCoreCount = sysconf(_SC_NPROCESSORS_ONLN);
+#if defined(_SC_NPROCESSORS_CONF)
+    cpuCoreCount = sysconf(_SC_NPROCESSORS_CONF);
 #else
-    // _SC_NPROC_ONLN must be defined...
-    cpuCoreCount = sysconf(_SC_NPROC_ONLN);
+    // _SC_NPROC_CONF must be defined...
+    cpuCoreCount = sysconf(_SC_NPROC_CONF);
 #endif
 
     if (cpuCoreCount < 1)
