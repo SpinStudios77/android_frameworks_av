@@ -50,6 +50,22 @@
 
 namespace android {
 
+/*
+ * Qualcomm's decoders of the MSM8974 name their pictures 0x7FA30C04. That is NV12 with lines of a multiple of 128
+ * bytes and a multiple of 32 lines, and the output format has both numbers, but ColorConverter doesn't know the
+ * name: videos had no thumbnails, or only after a detour through the software decoder.
+ */
+static const int32_t kColorFormatQcomNv12Venus = 0x7FA30C04;
+
+/**
+ * Brief: the name ColorConverter knows a color format by.
+ * @param format color format of a decoder's output
+ * @return the same, or the standard name for the same layout
+ */
+static int32_t knownFormat(int32_t format) {
+    return format == kColorFormatQcomNv12Venus ? (int32_t)OMX_COLOR_FormatYUV420SemiPlanar : format;
+}
+
 static const int64_t kBufferTimeOutUs = 10000LL; // 10 msec
 static const int64_t kAsyncBufferTimeOutUs = 2000000LL; // 2000 msec
 static const size_t kRetryCount = 100; // must be >0
@@ -1031,7 +1047,7 @@ status_t VideoFrameDecoder::onOutputReceived(
     if (mCaptureLayer != nullptr) {
         return captureSurface();
     }
-    ColorConverter colorConverter((OMX_COLOR_FORMATTYPE)srcFormat, dstFormat());
+    ColorConverter colorConverter((OMX_COLOR_FORMATTYPE)knownFormat(srcFormat), dstFormat());
 
     uint32_t standard, range, transfer;
     if (!outputFormat->findInt32("color-standard", (int32_t*)&standard)) {
