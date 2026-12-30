@@ -1668,14 +1668,11 @@ status_t HidlCamera3Device::HidlHalInterface::processBatchCaptureRequests(
 
     res = HidlProviderInfo::mapToStatusT(status);
     if (res == OK) {
-        if (mHidlSession->isRemote()) {
-            // Only close acquire fence FDs when the HIDL transaction succeeds (so the FDs have been
-            // sent to camera HAL processes)
-            cleanupNativeHandles(&handlesCreated, /*closeFd*/true);
-        } else {
-            // In passthrough mode the FDs are now owned by HAL
-            cleanupNativeHandles(&handlesCreated);
-        }
+        // Only close acquire fence FDs when the HIDL transaction succeeds. They have been sent to the
+        // camera HAL process then, or, if the HAL runs in this process, HandleImporter::importFence()
+        // has duplicated them. In that case they used to be kept open, one for each buffer: after about
+        // 900 pictures there were no file descriptors left.
+        cleanupNativeHandles(&handlesCreated, /*closeFd*/true);
     } else {
         mBufferRecords.popInflightBuffers(inflightBuffers);
         cleanupNativeHandles(&handlesCreated);
