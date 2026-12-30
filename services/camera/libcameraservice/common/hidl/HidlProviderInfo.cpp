@@ -952,22 +952,47 @@ HidlProviderInfo::HidlDeviceInfo3::HidlDeviceInfo3(
     }
 }
 
+/*
+ * The HIDL interface can't pass on a brightness for the torch. A HAL in the camera service's own process, which says in its
+ * characteristics that it has levels, finds the wanted one here before it is asked to turn the torch on. Empty: the usual one.
+ */
+static constexpr char kTorchLevelProperty[] = "camera.torch.level";
+
 status_t HidlProviderInfo::HidlDeviceInfo3::setTorchMode(bool enabled) {
     using hardware::camera::common::V1_0::TorchMode;
+    if (mTorchMaximumStrengthLevel > 1) {
+        property_set(kTorchLevelProperty, "");
+        mTorchStrengthLevel = 0;
+    }
     const sp<hardware::camera::device::V3_2::ICameraDevice> interface = startDeviceInterface();
     Status s = interface->setTorchMode(enabled ? TorchMode::ON : TorchMode::OFF);
     return mapToStatusT(s);
 }
 
 status_t HidlProviderInfo::HidlDeviceInfo3::turnOnTorchWithStrengthLevel(
-        int32_t /*torchStrengthLevel*/) {
-    ALOGE("%s HIDL does not support turning on torch with variable strength", __FUNCTION__);
-    return INVALID_OPERATION;
+        int32_t torchStrength) {
+    if (mTorchMaximumStrengthLevel <= 1) {
+        ALOGE("%s HIDL does not support turning on torch with variable strength", __FUNCTION__);
+        return INVALID_OPERATION;
+    }
+    if (torchStrength < 1 || torchStrength > mTorchMaximumStrengthLevel) return -EINVAL;
+    using hardware::camera::common::V1_0::TorchMode;
+    const sp<hardware::camera::device::V3_2::ICameraDevice> interface = startDeviceInterface();
+    if (interface == nullptr) return DEAD_OBJECT;
+    property_set(kTorchLevelProperty, std::to_string(torchStrength).c_str());
+    const Status s = interface->setTorchMode(TorchMode::ON);
+    if (s == Status::OK) mTorchStrengthLevel = torchStrength;
+    return mapToStatusT(s);
 }
 
-status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t * /*torchStrength*/) {
-    ALOGE("%s HIDL does not support variable torch strength level", __FUNCTION__);
-    return INVALID_OPERATION;
+status_t HidlProviderInfo::HidlDeviceInfo3::getTorchStrengthLevel(int32_t *torchStrength) {
+    if (torchStrength == nullptr) return BAD_VALUE;
+    if (mTorchMaximumStrengthLevel <= 1) {
+        ALOGE("%s HIDL does not support variable torch strength level", __FUNCTION__);
+        return INVALID_OPERATION;
+    }
+    *torchStrength = mTorchStrengthLevel > 0 ? mTorchStrengthLevel : mTorchDefaultStrengthLevel;
+    return OK;
 }
 
 sp<hardware::camera::device::V3_2::ICameraDevice>
